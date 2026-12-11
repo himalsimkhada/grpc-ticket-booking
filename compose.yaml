@@ -1,0 +1,18 @@
+services:
+  seat-service:
+    build:
+      context: .
+      dockerfile: seat-service/Dockerfile
+    image: seat-service
+    ports:
+      - "50051:50051"
+    environment:
+      PORT: "50051"
+      EVENTS: "concert,football"
+      SEATS_PER_EVENT: "10"
+    healthcheck:
+      test: ["CMD", "python", "healthcheck.py"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 5s

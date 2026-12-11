@@ -1,0 +1,40 @@
+// Contract between the services. Every service generates its code from this file.
+syntax = "proto3";
+
+package ticket;
+
+// ---------- seat-service ----------
+service SeatService {
+  rpc ReserveSeat (ReserveSeatRequest) returns (ReserveSeatReply);
+  rpc ReleaseSeat (ReleaseSeatRequest) returns (ReleaseSeatReply);
+  rpc ListSeats (ListSeatsRequest) returns (ListSeatsReply);
+}
+
+message ReserveSeatRequest {
+  string booking_id = 1;  // same booking_id twice = same reservation (idempotent)
+  string event_id = 2;
+  string seat = 3;
+}
+message ReserveSeatReply {
+  bool reserved = 1;
+}
+
+message ReleaseSeatRequest {
+  string booking_id = 1;
+  string event_id = 2;
+  string seat = 3;
+}
+message ReleaseSeatReply {
+  bool released = 1;
+}
+
+message ListSeatsRequest {
+  string event_id = 1;
+}
+message Seat {
+  string seat = 1;
+  bool free = 2;
+}
+message ListSeatsReply {
+  repeated Seat seats = 1;
+}

@@ -1,0 +1,9 @@
+grpcurl -plaintext -proto proto/ticket.proto -d '{"event_id":"concert"}' localhost:50051 ticket.SeatService/ListSeats
+grpcurl -plaintext -proto proto/ticket.proto -d '{"booking_id":"b1","event_id":"concert","seat":"A1"}' localhost:50051 ticket.SeatService/ReserveSeat
+grpcurl -plaintext -proto proto/ticket.proto -d '{"booking_id":"b1","event_id":"concert","seat":"A1"}' localhost:50051 ticket.SeatService/ReserveSeat
+grpcurl -plaintext -proto proto/ticket.proto -d '{"booking_id":"b2","event_id":"concert","seat":"A1"}' localhost:50051 ticket.SeatService/ReserveSeat
+grpcurl -plaintext -proto proto/ticket.proto -d '{"event_id":"opera"}' localhost:50051 ticket.SeatService/ListSeats
+grpcurl -plaintext -proto proto/ticket.proto -d '{"booking_id":"b3","event_id":"concert","seat":"Z99"}' localhost:50051 ticket.SeatService/ReserveSeat
+grpcurl -plaintext -proto proto/ticket.proto -d '{"booking_id":"b3","event_id":"concert","seat":""}' localhost:50051 ticket.SeatService/ReserveSeat
+grpcurl -plaintext -proto proto/ticket.proto -d '{"booking_id":"b2","event_id":"concert","seat":"A1"}' localhost:50051 ticket.SeatService/ReleaseSeat
+grpcurl -plaintext -proto proto/ticket.proto -d '{"booking_id":"b1","event_id":"concert","seat":"A1"}' localhost:50051 ticket.SeatService/ReleaseSeat
