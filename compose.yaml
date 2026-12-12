@@ -81,5 +81,83 @@ services:
       postgres:
         condition: service_healthy
 
+  booking-service:
+    build:
+      context: .
+      dockerfile: booking-service/Dockerfile
+    image: booking-service
+    deploy:
+      replicas: 1
+    environment:
+      PORT: "50052"
+      DATABASE_URL: "postgresql://ticket:ticket@postgres:5432/bookings"
+      SEAT_ADDR: "seat-service:50051"
+      PAYMENT_ADDR: "payment-service:50053"
+      SEAT_DEADLINE_SECONDS: "1"
+      PAYMENT_DEADLINE_SECONDS: "1"
+      RETRY_MAX_ATTEMPTS: "3"
+      RETRY_BASE_DELAY_SECONDS: "0.2"
+      CB_FAILURE_THRESHOLD: "3"
+      CB_OPEN_SECONDS: "10"
+      OTEL_SERVICE_NAME: "booking-service"
+      OTEL_METRICS_EXPORTER: "prometheus"
+      OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
+      OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
+      OTEL_TRACES_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "none"
+      OTEL_PYTHON_GRPC_EXCLUDED_SERVICES: "grpc.health.v1.Health"
+    ports:
+      - "50052:50052"
+      - "9466:9464"
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "python", "healthcheck.py"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seat-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    image: ticket-gateway:0.3.0
+    environment:
+      BOOKING_ADDR: "booking-service:50052"
+      SEAT_ADDR: "seat-service:50051"
+      PAYMENT_ADDR: "payment-service:50053"
+      GATEWAY_DEADLINE_SECONDS: "8"
+      OTEL_SERVICE_NAME: "gateway"
+      OTEL_METRICS_EXPORTER: "prometheus"
+      OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
+      OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
+      OTEL_SEMCONV_STABILITY_OPT_IN: "http"
+      OTEL_TRACES_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "none"
+    ports:
+      - "8080:8080"
+      - "9467:9464"
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    depends_on:
+      booking-service:
+        condition: service_healthy
+      seat-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+
 volumes:
   db-data:

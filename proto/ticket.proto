@@ -64,3 +64,38 @@ message SetModeReply {
   double delay_seconds = 2;
   double fail_rate = 3;
 }
+
+// ---------- booking-service ----------
+service BookingService {
+  rpc CreateBooking (CreateBookingRequest) returns (Booking);
+  rpc GetBooking (GetBookingRequest) returns (Booking);
+  // state of the circuit breakers, for the demo
+  rpc GetResilienceStatus (ResilienceStatusRequest) returns (ResilienceStatus);
+}
+
+message ResilienceStatusRequest {}
+message BreakerStatus {
+  string target = 1;               // e.g. payment-service
+  string state = 2;                // CLOSED, OPEN, HALF_OPEN
+  int32 consecutive_failures = 3;
+}
+message ResilienceStatus {
+  repeated BreakerStatus breakers = 1;
+}
+
+message CreateBookingRequest {
+  string event_id = 1;
+  string seat = 2;
+  string customer = 3;
+}
+message GetBookingRequest {
+  string booking_id = 1;
+}
+message Booking {
+  string booking_id = 1;
+  string event_id = 2;
+  string seat = 3;
+  string customer = 4;
+  string status = 5;  // PENDING, CONFIRMED, FAILED
+  string payment_id = 6;
+}
