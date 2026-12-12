@@ -1,0 +1,101 @@
+// Contract between the services. Every service generates its code from this file.
+syntax = "proto3";
+
+package ticket;
+
+// ---------- seat-service ----------
+service SeatService {
+  rpc ReserveSeat (ReserveSeatRequest) returns (ReserveSeatReply);
+  rpc ReleaseSeat (ReleaseSeatRequest) returns (ReleaseSeatReply);
+  rpc ListSeats (ListSeatsRequest) returns (ListSeatsReply);
+}
+
+message ReserveSeatRequest {
+  string booking_id = 1;  // same booking_id twice = same reservation (idempotent)
+  string event_id = 2;
+  string seat = 3;
+}
+message ReserveSeatReply {
+  bool reserved = 1;
+}
+
+message ReleaseSeatRequest {
+  string booking_id = 1;
+  string event_id = 2;
+  string seat = 3;
+}
+message ReleaseSeatReply {
+  bool released = 1;
+}
+
+message ListSeatsRequest {
+  string event_id = 1;
+}
+message Seat {
+  string seat = 1;
+  bool free = 2;
+}
+message ListSeatsReply {
+  repeated Seat seats = 1;
+}
+
+// ---------- payment-service ----------
+service PaymentService {
+  rpc Charge (ChargeRequest) returns (ChargeReply);
+  // demo only: make payment-service slow or broken at runtime
+  rpc SetMode (SetModeRequest) returns (SetModeReply);
+}
+
+message ChargeRequest {
+  string booking_id = 1;  // used as idempotency key, so a retry never charges twice
+  int64 amount_cents = 2;
+}
+message ChargeReply {
+  string payment_id = 1;
+}
+
+message SetModeRequest {
+  string mode = 1;            // normal, slow, down, flaky
+  double delay_seconds = 2;   // for slow
+  double fail_rate = 3;       // for flaky, 0.0 - 1.0
+}
+message SetModeReply {
+  string mode = 1;
+  double delay_seconds = 2;
+  double fail_rate = 3;
+}
+
+// ---------- booking-service ----------
+service BookingService {
+  rpc CreateBooking (CreateBookingRequest) returns (Booking);
+  rpc GetBooking (GetBookingRequest) returns (Booking);
+  // state of the circuit breakers, for the demo
+  rpc GetResilienceStatus (ResilienceStatusRequest) returns (ResilienceStatus);
+}
+
+message ResilienceStatusRequest {}
+message BreakerStatus {
+  string target = 1;               // e.g. payment-service
+  string state = 2;                // CLOSED, OPEN, HALF_OPEN
+  int32 consecutive_failures = 3;
+}
+message ResilienceStatus {
+  repeated BreakerStatus breakers = 1;
+}
+
+message CreateBookingRequest {
+  string event_id = 1;
+  string seat = 2;
+  string customer = 3;
+}
+message GetBookingRequest {
+  string booking_id = 1;
+}
+message Booking {
+  string booking_id = 1;
+  string event_id = 2;
+  string seat = 3;
+  string customer = 4;
+  string status = 5;  // PENDING, CONFIRMED, FAILED
+  string payment_id = 6;
+}

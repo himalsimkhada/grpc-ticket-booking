@@ -1,0 +1,12 @@
+grpcio==1.86.0
+grpcio-health-checking==1.86.0
+grpcio-observability==1.86.0
+protobuf==7.37.0
+psycopg[binary]==3.3.10
+psycopg-pool==3.3.4
+opentelemetry-distro==0.67b1
+opentelemetry-exporter-prometheus==0.67b1
+opentelemetry-exporter-otlp-proto-grpc==1.46.1
+opentelemetry-instrumentation-grpc==0.67b1
+opentelemetry-instrumentation-psycopg==0.67b1
+opentelemetry-instrumentation-logging==0.67b1

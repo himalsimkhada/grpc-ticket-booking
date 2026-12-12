@@ -1,0 +1,313 @@
+services:
+  postgres:
+    image: postgres:18
+    command: ["postgres", "-c", "log_min_duration_statement=200", "-c", "log_line_prefix=%m [%p] db=%d "]
+    environment:
+      POSTGRES_DB: seats
+      POSTGRES_USER: ticket
+      POSTGRES_PASSWORD: ticket
+    volumes:
+      - db-data:/var/lib/postgresql
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "ticket", "-d", "seats"]
+      interval: 2s
+      retries: 20
+
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.19.1
+    environment:
+      DATA_SOURCE_URI: "postgres:5432/seats?sslmode=disable"
+      DATA_SOURCE_USER: "ticket"
+      DATA_SOURCE_PASS: "ticket"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  seat-service:
+    build:
+      context: .
+      dockerfile: seat-service/Dockerfile
+    image: ghcr.io/himalsimkhada/mds/seat-service:1.0.0
+    deploy:
+      replicas: 1
+    environment:
+      PORT: "50051"
+      DATABASE_URL: "postgresql://ticket:ticket@postgres:5432/seats"
+      EVENTS: "concert,football"
+      SEATS_PER_EVENT: "10"
+      OTEL_SERVICE_NAME: "seat-service"
+      OTEL_METRICS_EXPORTER: "prometheus"
+      OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
+      OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
+      OTEL_TRACES_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "otlp"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://alloy:4317"
+      OTEL_PYTHON_GRPC_EXCLUDED_SERVICES: "grpc.health.v1.Health"
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "python", "healthcheck.py"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: payment-service/Dockerfile
+    image: ghcr.io/himalsimkhada/mds/payment-service:1.0.0
+    deploy:
+      replicas: 1
+    environment:
+      PORT: "50053"
+      DATABASE_URL: "postgresql://ticket:ticket@postgres:5432/payments"
+      # demo mode at first start: normal, slow, down, flaky – change at runtime with SetMode
+      MODE: "normal"
+      DELAY_SECONDS: "3"
+      FAIL_RATE: "0.5"
+      OTEL_SERVICE_NAME: "payment-service"
+      OTEL_METRICS_EXPORTER: "prometheus"
+      OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
+      OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
+      OTEL_TRACES_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "otlp"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://alloy:4317"
+      OTEL_PYTHON_GRPC_EXCLUDED_SERVICES: "grpc.health.v1.Health"
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "python", "healthcheck.py"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  booking-service:
+    build:
+      context: .
+      dockerfile: booking-service/Dockerfile
+    image: ghcr.io/himalsimkhada/mds/booking-service:1.0.0
+    deploy:
+      replicas: 1
+    environment:
+      PORT: "50052"
+      DATABASE_URL: "postgresql://ticket:ticket@postgres:5432/bookings"
+      SEAT_ADDR: "seat-service:50051"
+      PAYMENT_ADDR: "payment-service:50053"
+      SEAT_DEADLINE_SECONDS: "1"
+      PAYMENT_DEADLINE_SECONDS: "1"
+      RETRY_MAX_ATTEMPTS: "3"
+      RETRY_BASE_DELAY_SECONDS: "1"
+      CB_FAILURE_THRESHOLD: "3"
+      CB_OPEN_SECONDS: "10"
+      OTEL_SERVICE_NAME: "booking-service"
+      OTEL_METRICS_EXPORTER: "prometheus"
+      OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
+      OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
+      OTEL_TRACES_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "otlp"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://alloy:4317"
+      OTEL_PYTHON_GRPC_EXCLUDED_SERVICES: "grpc.health.v1.Health"
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "python", "healthcheck.py"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seat-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    image: ghcr.io/himalsimkhada/mds/gateway:1.0.0
+    environment:
+      BOOKING_ADDR: "booking-service:50052"
+      SEAT_ADDR: "seat-service:50051"
+      PAYMENT_ADDR: "payment-service:50053"
+      GATEWAY_DEADLINE_SECONDS: "8"
+      OTEL_SERVICE_NAME: "gateway"
+      OTEL_METRICS_EXPORTER: "prometheus"
+      OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
+      OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
+      OTEL_SEMCONV_STABILITY_OPT_IN: "http"
+      OTEL_TRACES_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "otlp"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://alloy:4317"
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.gateway.rule=PathPrefix(`/`)
+      - traefik.http.routers.gateway.entrypoints=web
+      - traefik.http.services.gateway.loadbalancer.server.port=8080
+      # Traefik checks each gateway replica itself and skips unhealthy ones
+      - traefik.http.services.gateway.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.gateway.loadbalancer.healthcheck.interval=5s
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    depends_on:
+      booking-service:
+        condition: service_healthy
+      seat-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+
+  traefik:
+    image: traefik:v3.6
+    command:
+      # find services through their Docker labels, only those with traefik.enable=true
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      # the public entry point: http on 80 (https on 443 comes later)
+      - --entrypoints.web.address=:80
+      # dashboard on port 8080 inside the container
+      - --api.insecure=true
+      # metrics for Prometheus on their own port, not reachable through 80
+      - --entrypoints.metrics.address=:8082
+      - --metrics.prometheus=true
+      - --metrics.prometheus.entrypoint=metrics
+      # one log line per request, and /ping for the healthcheck
+      - --accesslog=true
+      - --ping=true
+    ports:
+      - "80:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+    depends_on:
+      gateway:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - traefik
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      # local demo only: no login
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      # served by Traefik under http://localhost/grafana
+      GF_SERVER_ROOT_URL: "http://localhost/grafana/"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      # open the ticket-booking dashboard as home page
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/ticket-booking.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    labels:
+      - traefik.enable=true
+      # longer rule than the gateway's PathPrefix(`/`), so Traefik matches it first
+      - traefik.http.routers.grafana.rule=PathPrefix(`/grafana`)
+      - traefik.http.routers.grafana.entrypoints=web
+      - traefik.http.services.grafana.loadbalancer.server.port=3000
+    depends_on:
+      - prometheus
+      - loki
+
+  loki:
+    image: grafana/loki:3.7.11
+    # default config of the image: single process, local storage, OTLP endpoint on /otlp
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+
+  alloy:
+    image: grafana/alloy:v1.22.0
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - loki
+
+  ollama:
+    image: ollama/ollama:0.40.13
+    volumes:
+      - ollama-data:/root/.ollama     # the model is downloaded once and kept
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # one-time helper: downloads the model, then exits
+  ollama-pull:
+    image: ollama/ollama:0.40.13
+    entrypoint: ["ollama", "pull", "qwen2.5:1.5b"]
+    environment:
+      OLLAMA_HOST: "http://ollama:11434"
+    restart: "no"
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+  ai-explainer:
+    build:
+      context: .
+      dockerfile: ai-explainer/Dockerfile
+    image: ghcr.io/himalsimkhada/mds/ai-explainer:1.0.0
+    environment:
+      LOKI_URL: "http://loki:3100"
+      # Ollama in its container; on a Mac with Ollama installed natively: http://host.docker.internal:11434
+      OLLAMA_URL: "http://ollama:11434"
+      OLLAMA_MODEL: "qwen2.5:1.5b"
+      OLLAMA_TIMEOUT_SECONDS: "60"
+      # OpenTelemetry: metrics on :9464/metrics, logs over OTLP to Alloy
+      OTEL_SERVICE_NAME: "ai-explainer"
+      OTEL_METRICS_EXPORTER: "prometheus"
+      OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
+      OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
+      OTEL_LOGS_EXPORTER: "otlp"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://alloy:4317"
+      OTEL_TRACES_EXPORTER: "none"
+      OTEL_SEMCONV_STABILITY_OPT_IN: "http"
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/explain/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    labels:
+      - traefik.enable=true
+      # http://localhost/explain – longer rule than the gateway's PathPrefix(`/`), so it wins
+      - traefik.http.routers.explainer.rule=PathPrefix(`/explain`)
+      - traefik.http.routers.explainer.entrypoints=web
+      - traefik.http.services.explainer.loadbalancer.server.port=8000
+    depends_on:
+      - loki
+      - ollama
+
+volumes:
+  db-data:
+  ollama-data:

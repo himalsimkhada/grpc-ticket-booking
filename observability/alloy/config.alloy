@@ -1,0 +1,68 @@
+// Grafana Alloy: collects logs and sends them to Loki, in two ways.
+//
+//   1. our Python services --OTLP (gRPC 4317)--> receiver --> batch --> Loki's own OTLP endpoint
+//      Each log line arrives with service.name, its level and the trace_id, so one booking
+//      can be followed through gateway, booking, seat and payment.
+//
+//   2. postgres --stdout--> Docker --> Alloy reads it through the Docker socket --> Loki
+//      Postgres cannot send OTLP, it only writes plain text to stdout like most off-the-shelf software.
+
+otelcol.receiver.otlp "default" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    logs = [otelcol.processor.batch.default.input]
+    // traces and metrics are not sent here (yet): traces stay off, metrics are scraped by Prometheus
+  }
+}
+
+// send in batches instead of one request per log line
+otelcol.processor.batch "default" {
+  output {
+    logs = [otelcol.exporter.otlphttp.loki.input]
+  }
+}
+
+otelcol.exporter.otlphttp "loki" {
+  client {
+    endpoint = "http://loki:3100/otlp"
+  }
+}
+
+// ---- 2. postgres container logs, read from Docker
+
+// find the postgres container (only that one, so no other container's logs are collected twice)
+discovery.docker "postgres" {
+  host = "unix:///var/run/docker.sock"
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.service=postgres"]
+  }
+}
+
+// give its logs the same label our services have: service_name="postgres"
+discovery.relabel "postgres" {
+  targets = []
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service_name"
+  }
+}
+
+loki.source.docker "postgres" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.postgres.targets
+  relabel_rules = discovery.relabel.postgres.rules
+  forward_to    = [loki.write.loki.receiver]
+}
+
+loki.write "loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
