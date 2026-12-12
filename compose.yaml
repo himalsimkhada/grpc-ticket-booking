@@ -128,7 +128,7 @@ services:
     build:
       context: .
       dockerfile: gateway/Dockerfile
-    image: ticket-gateway:0.3.0
+    image: gateway
     environment:
       BOOKING_ADDR: "booking-service:50052"
       SEAT_ADDR: "seat-service:50051"
@@ -142,8 +142,15 @@ services:
       OTEL_TRACES_EXPORTER: "none"
       OTEL_LOGS_EXPORTER: "none"
     ports:
-      - "8080:8080"
       - "9467:9464"
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.gateway.rule=PathPrefix(`/`)
+      - traefik.http.routers.gateway.entrypoints=web
+      - traefik.http.services.gateway.loadbalancer.server.port=8080
+      # Traefik checks each gateway replica itself and skips unhealthy ones
+      - traefik.http.services.gateway.loadbalancer.healthcheck.path=/health
+      - traefik.http.services.gateway.loadbalancer.healthcheck.interval=5s
     restart: on-failure
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=2)"]
@@ -157,6 +164,37 @@ services:
       seat-service:
         condition: service_healthy
       payment-service:
+        condition: service_healthy
+
+  traefik:
+    image: traefik:v3.6
+    command:
+      # find services through their Docker labels, only those with traefik.enable=true
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      # the public entry point: http on 80 (https on 443 comes later)
+      - --entrypoints.web.address=:80
+      # dashboard on port 8080 inside the container
+      - --api.insecure=true
+      # metrics for Prometheus on their own port, not reachable through 80
+      - --entrypoints.metrics.address=:8082
+      - --metrics.prometheus=true
+      - --metrics.prometheus.entrypoint=metrics
+      # one log line per request, and /ping for the healthcheck
+      - --accesslog=true
+      - --ping=true
+    ports:
+      - "80:80"
+      - "8081:8080"     # dashboard, testing only, remove later
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+    depends_on:
+      gateway:
         condition: service_healthy
 
 volumes:
