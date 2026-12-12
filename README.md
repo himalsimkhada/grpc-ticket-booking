@@ -28,9 +28,9 @@ In a distributed system, one slow or broken service can pull down everything tha
 
 | Pattern | What it does here |
 |---|---|
-| **Deadline** | Every call to another service waits at most 1 s. The deadline of the incoming request also caps it: booking-service never waits longer than its own caller is still waiting for it (deadline propagation). |
-| **Retry with backoff** | `UNAVAILABLE` and `DEADLINE_EXCEEDED` are retried up to 3 times. The waiting time doubles each time (0.2 s, 0.4 s, …) with a random part (jitter), so many clients do not retry at the same moment. Business errors (seat taken, not found) are never retried. |
-| **Circuit breaker** | One per downstream service. After 3 failures in a row it **opens**: calls fail at once, without waiting and without putting more load on the broken service. After 10 s it lets **one** test call through (**half-open**). If that works, it **closes** again. |
+| **Deadline** | Every call to another service waits at most 1s (configurable). The deadline of the incoming request also caps it: booking-service never waits longer than its own caller is still waiting for it (deadline propagation). |
+| **Retry with backoff** | `UNAVAILABLE` and `DEADLINE_EXCEEDED` are retried up to 3 times (configurable). The waiting time doubles each time with a random part (jitter), so many clients do not retry at the same moment. Business errors (seat taken, not found) are never retried. |
+| **Circuit breaker** | One per downstream service. After 3 failures (configurable) in a row it **opens**: calls fail at once, without waiting and without putting more load on the broken service. After 10s (configurable) it lets **one** test call through (**half-open**). If that works, it **closes** again. |
 
 Two more things make retries safe:
 
@@ -140,7 +140,88 @@ All services should show `(healthy)` or `running`; `ollama-pull` shows `Exited (
 
 Only **port 80** (Traefik) has to be open. All other services are reachable only inside the Docker network.
 
-> While developing, a few more ports are published for testing and are marked `testing only` in `compose.yaml`: gRPC 50051–50053, metrics 9464–9467, Prometheus 9090, Traefik dashboard 8081, Alloy UI 12345.
+### Configuration
+
+Everything is set through environment variables in `compose.yaml`. After a change, run `docker compose up -d` (not `restart`: a restart keeps the old values).
+
+**booking-service** – the resilience settings
+
+| Variable | Value | What it does |
+|---|---|---|
+| `SEAT_DEADLINE_SECONDS` | `1` | Deadline for one call to seat-service |
+| `PAYMENT_DEADLINE_SECONDS` | `1` | Deadline for one call to payment-service. Deadlines are set by the **caller**, so this is here and not in payment-service. |
+| `RETRY_MAX_ATTEMPTS` | `3` | Attempts **in total** per call (1 = no retry) |
+| `RETRY_BASE_DELAY_SECONDS` | `1` | Wait before the first retry; doubles each time, with a random part (jitter, ×0.5–1.5) |
+| `CB_FAILURE_THRESHOLD` | `3` | Failed attempts in a row that open a breaker. Every attempt counts, so with 3 attempts one failed booking can open it. |
+| `CB_OPEN_SECONDS` | `10` | How long a breaker stays open before it lets one test call through (half-open) |
+| `SEAT_ADDR`, `PAYMENT_ADDR` | `seat-service:50051`, `payment-service:50053` | Where the services are (gRPC, `round_robin` over all replicas) |
+| `DATABASE_URL` | `…/bookings` | Its database |
+| `PORT` | `50052` | gRPC port |
+| `PRICE_CENTS` | not set (`4999`) | Price charged per booking |
+| `SHUTDOWN_GRACE_SECONDS` | not set (`5`) | On stop, how long running requests may finish |
+
+**payment-service**
+
+| Variable | Value | What it does |
+|---|---|---|
+| `MODE` | `normal` | Demo mode **at the first start**: `normal`, `slow`, `down`, `flaky`. After that the mode is stored in the database and changed at runtime (UI or `POST /admin/payment-mode`), so it is the same on all replicas. |
+| `DELAY_SECONDS` | `3` | Delay in `slow` mode (first start; the UI button also sends 3) |
+| `FAIL_RATE` | `0.5` | Share of failing charges in `flaky` mode (first start; the UI button sends 0.3) |
+| `DATABASE_URL`, `PORT` | `…/payments`, `50053` | Its database and gRPC port |
+| `SHUTDOWN_GRACE_SECONDS` | not set (`5`) | As above |
+
+**seat-service**
+
+| Variable | Value | What it does |
+|---|---|---|
+| `EVENTS` | `concert,football` | Events created at the first start |
+| `SEATS_PER_EVENT` | `10` | Seats per event (A1, A2, …) |
+| `DATABASE_URL`, `PORT` | `…/seats`, `50051` | Its database and gRPC port |
+| `SHUTDOWN_GRACE_SECONDS` | not set (`5`) | As above |
+
+Events and seats are only created when the database is empty: after changing them, start fresh with `docker compose down -v`.
+
+**gateway**
+
+| Variable | Value | What it does |
+|---|---|---|
+| `GATEWAY_DEADLINE_SECONDS` | `8` | Deadline for a whole request. booking-service sees what is left of it and never waits longer (deadline propagation). |
+| `BOOKING_ADDR`, `SEAT_ADDR`, `PAYMENT_ADDR` | service names with their ports | Where the gRPC services are |
+
+**ai-explainer**
+
+| Variable | Value | What it does |
+|---|---|---|
+| `LOKI_URL` | `http://loki:3100` | Where it reads the logs |
+| `OLLAMA_URL` | `http://ollama:11434` | Where the model runs (`http://host.docker.internal:11434` for Ollama installed on a Mac) |
+| `OLLAMA_MODEL` | `qwen2.5:1.5b` | The model; a bigger one (e.g. `qwen2.5:3b`) words things better but is slower. Change the `ollama-pull` command too. |
+| `OLLAMA_TIMEOUT_SECONDS` | `60` | How long to wait for an answer (the first one also loads the model) |
+| `MAX_TIMELINE` | not set (`30`) | Most timeline lines given to the model; longer timelines keep the start and the end |
+| `GROUP_GAP_SECONDS` | not set (`60`) | Repeats of the same message closer together than this become one line (`x4`) |
+| `MAX_LINES` | not set (`30`) | Most log lines read for the latest failed request |
+
+**OpenTelemetry** – the same in every Python service
+
+| Variable | Value | What it does |
+|---|---|---|
+| `OTEL_SERVICE_NAME` | the service name | The `service_name` label in Prometheus and Loki |
+| `OTEL_METRICS_EXPORTER` | `prometheus` | Metrics on `:9464/metrics` for Prometheus to scrape |
+| `OTEL_EXPORTER_PROMETHEUS_HOST`, `…_PORT` | `0.0.0.0`, `9464` | Where that endpoint listens |
+| `OTEL_LOGS_EXPORTER` | `otlp` | Logs are sent over OTLP … |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://alloy:4317` | … to Alloy |
+| `OTEL_TRACES_EXPORTER` | `none` | Traces are created (for the trace_id) but not sent anywhere |
+| `OTEL_PYTHON_GRPC_EXCLUDED_SERVICES` | `grpc.health.v1.Health` | Health checks are left out of the metrics |
+| `OTEL_SEMCONV_STABILITY_OPT_IN` | `http` (gateway, explainer) | Use the current names for HTTP metrics |
+
+**Other settings in `compose.yaml`**
+
+| Where | Value | What it does |
+|---|---|---|
+| `deploy.replicas` (seat, payment, booking) | `1` | Number of replicas; or `docker compose up -d --scale seat-service=3` |
+| postgres `command` | `log_min_duration_statement=200`, `log_line_prefix=… db=%d` | Log SQL slower than 200 ms, and which database each line is about |
+| Traefik labels | `PathPrefix(...)`, health check `/health` every 5 s | Routes and the gateway health check |
+| `healthcheck` per service | every 5 s, 3 retries | Used by `depends_on: service_healthy` |
+| `ollama-pull` | `ollama pull qwen2.5:1.5b` | The model downloaded at the first start |
 
 ### Start fresh
 
@@ -158,14 +239,23 @@ The easiest way is the web UI at http://localhost/ with the Grafana dashboard op
 
 ### 4.1 Failure and recovery (about 1 minute)
 
-| Step | In the UI | What happens |
-|---|---|---|
-| 1 | Click a free seat | `201`, booking confirmed |
-| 2 | Click **slow (3s)**, then a seat | Each attempt hits the 1 s deadline, 3 attempts with backoff, then `504` after about 3.5 s. The seat is released again. The payment breaker turns **OPEN** (red). |
-| 3 | Click another seat | `503` in about 0.01 s – the breaker fails fast, payment-service is not called at all |
-| 4 | Click **normal**, wait about 10 s | The badge turns **HALF_OPEN** by itself |
-| 5 | Click a seat | The test call works: `201`, breaker **CLOSED** again |
-| 6 | Click **Explain what went wrong** | The AI says which service failed first, what happened after and what recovered, and shows the facts and timeline it used |
+**1. Click a free seat.** `201`, booking confirmed. Both breakers are **CLOSED**.
+
+**2. Click slow (3s), then a seat.** Each attempt hits the 1 s deadline: 3 attempts with backoff (waits of about 1 s and 2 s), then `504` after about 5–7 s. The seat is released again (compensation), and the payment breaker turns **OPEN** (red).
+
+![Slow mode: the booking hit the 1 s deadline on every attempt and failed with 504 after 6.5 s, the payment breaker opened, and seat A2 was released again](docs/ui-breaker-open.png)
+
+**3. Click another seat.** `503` in about 0.02 s: the breaker fails fast, payment-service is not called at all.
+
+**4. Click normal and wait about 10 s.** The badge turns **HALF_OPEN** by itself: the next booking will be the test call.
+
+**5. Click a seat.** The test call works: `201`, and the breaker is **CLOSED** again. (A booking within the 10 s still fails fast with `503`, as in the screenshot.)
+
+![Back to normal: within the 10 s the next booking still failed fast (503 in 0.03 s), after that the test call worked (201) and both breakers are closed again](docs/ui-closed-after-normal.png)
+
+**6. Click Explain what went wrong.** The AI says which service failed first, what happened after and what recovered. Below its answer are the facts worked out by code and the timeline it used.
+
+![The AI explainer after a longer session (seat-service stopped and started, then payment slow): the model's answer, and below it the facts worked out by code](docs/ai-explainer.png)
 
 The same with curl:
 
@@ -190,34 +280,121 @@ http://localhost/grafana shows:
 - **Logs:** errors from all services, and a box for a `trace_id` – paste one in and see that one booking through gateway → booking → seat → payment, in order
 - **AI explanations**
 
+![Grafana: circuit breaker state over time (green CLOSED, yellow HALF_OPEN, red OPEN), retries per second, and every attempt from booking-service by result](docs/grafana-resilence.png)
+
+What the screenshot shows (the resilience row of the dashboard):
+
+- **Circuit breaker state:** one row per downstream service; green = CLOSED, yellow = HALF_OPEN, red = OPEN. Around 15:08 both breakers are green after a successful booking. Then payment-service turns red (slow mode, the booking hit its deadline 3 times) and afterwards yellow: the open time is over, and it waits for a test call. seat-service shows the same later, when the service was stopped. A breaker stays yellow until a call reaches it, which is why the yellow parts are long.
+- **Retries per second:** the spike around 15:09 is booking-service retrying payment-service after `DEADLINE_EXCEEDED`, while payment was slow.
+- **Rejected by open circuit:** calls the open breaker refused without calling payment-service (step 3 of 4.1). It is still 0 here; the fail-fast bookings came a few minutes after the screenshot.
+- **Attempts from booking-service:** every single gRPC attempt by method and result: `Charge DEADLINE_EXCEEDED` (slow), `Charge UNAVAILABLE` (down) and `Charge OK`. One booking with 3 attempts shows up 3 times here. (The `opentelemetry…LogsService` line in this screenshot is the log export to Alloy; the current dashboard filters it out.)
+
+![Errors and warnings from all services in Loki: booking-service fails fast while the payment breaker is open, and payment-service cancels a charge because its caller's deadline had passed (deadline propagation)](docs/grafana-error-logs.png)
+
+What the screenshot shows (newest line at the top, so read it from the bottom up):
+
+- **15:15:34 – payment-service, `charge … cancelled: caller deadline`:** payment was slow, booking-service stopped waiting after 1 s, and payment-service noticed that and did not charge. This is deadline propagation, visible in the logs.
+- **15:15:35 and 15:15:37 – one failed booking each, in three lines:** booking-service's `resilience.py` refuses the call (`payment: circuit OPEN, failing fast without calling`), booking-service marks the booking as failed (`booking … failed: circuit for payment-service is OPEN`), and the gateway answers the browser (`CreateBooking failed: UNAVAILABLE …`). All within a few milliseconds, because nothing waits for payment-service.
+- **`scope_name`** shows which part of the code wrote the line: `resilience` = `resilience.py`, `__main__` = booking-service's `server.py`, `main` = the gateway.
+
+To get a trace_id: click a `booking … failed` line in the errors panel and copy `trace_id` from its details, or take `latest_failed_trace_id` from the explainer. Set the dashboard refresh (top right) to **Off** first, otherwise the panels reload every 5 s.
+
 ### 4.3 Retries hide short failures
 
 Click **flaky (30%)** and book a few seats. Most bookings still succeed – the retries hide the failures. In Grafana, the retry rate goes up while the error rate stays low.
 
+![Flaky mode: 8 of 9 bookings succeed, the slower ones needed retries, one failed after 3 attempts, and both breakers stay closed](docs/ui-flaky.png)
+
+What the screenshot shows:
+
+- **Fast `201`s (0.01–0.03 s):** the first attempt worked.
+- **Slower `201`s (0.77–2.37 s):** the first attempt failed, booking-service waited (backoff of about 1 s, then about 2 s) and the retry worked. The user only sees a slower booking, not an error.
+- **One `503` after 3.16 s** (`payment-service failed randomly`): all 3 attempts failed. The seat (A2) was released again, so it is still free in the seat map.
+- **Both breakers stay CLOSED:** every success resets the failure count, so with 30 % failures there are rarely 3 failures in a row. A flaky service is handled by retries; the breaker is for a service that is really broken.
+
 ### 4.4 The database goes away
+
+Open the UI first and do not reload it during this demo (loading the seats needs the database too). Then:
 
 ```bash
 docker compose stop postgres
 ```
 
-seat-service and payment-service answer `UNAVAILABLE`, booking-service retries, the breakers open, the "Postgres up" panel turns red.
+Click a seat in the UI, or:
+
+```bash
+curl -i -X POST localhost/bookings -H 'content-type: application/json' -d '{"event_id":"concert","seat":"A5","customer":"himal"}'
+```
+
+booking-service cannot save the booking (its first step) and answers `503 database unavailable` at once. The breakers stay **closed**: seat-service and payment-service are never called, so they never fail. That is correct – the breaker protects against a broken service, not against the caller's own database. The seat map stays visible with a warning that it could not be refreshed.
+
+![Database stopped: the booking fails at once with 503 database unavailable, both breakers stay closed, and the seat map shows the last known seats with a warning](docs/ui-database-down.png)
+
+In Grafana, the Database row shows it too:
+
+![Grafana Database row while Postgres is stopped: Postgres up shows DOWN, the connection and transaction graphs stop, and the Postgres logs panel shows the shutdown](docs/grafana-database-down.png)
+
+What the screenshot shows:
+
+- **Postgres up:** red, `DOWN` – postgres-exporter cannot reach the database.
+- **Connections** and **transactions per database:** the lines stop when Postgres stops, and come back when it starts again.
+- **SQL query time p95:** the services' own view of their SQL queries; it has no values while the database is gone.
+- **Postgres logs:** the shutdown, read by Alloy from the container (`checkpoint complete`, `database system is shut down`). Postgres writes plain text without a level, so Loki shows `UNK` (unknown) as the level.
 
 ```bash
 docker compose start postgres
 ```
 
-Everything recovers by itself, no service restarts needed.
+Everything recovers by itself, no service restarts needed: the next booking works again (`201`).
 
-### 4.5 The AI is optional
+### 4.5 A service is stopped
+
+```bash
+docker compose stop seat-service
+```
+
+Bookings fail after the retries with `503`, and the seat-service breaker opens. After 10 s it shows **HALF_OPEN**: the next booking is let through as a test call. A breaker only changes when calls reach it: every booking now fails at the seat step, so payment-service is never called. If its breaker was open before, it stays **HALF_OPEN** until a booking gets past the seat step again.
+
+![seat-service stopped: the booking fails after the retries (503, connection refused), the seat map cannot load, and both breakers wait for a test call](docs/ui-seat-service-down.png)
+
+```bash
+docker compose start seat-service
+```
+
+The next booking is the test call; it works and the breaker closes.
+
+### 4.6 The AI is optional
 
 ```bash
 docker compose stop ollama
-curl -s localhost/explain
 ```
 
-The explainer still answers, with `"ai_available": false` and the facts and timeline worked out by code. The AI is an extra, so losing it breaks nothing – the same idea as the rest of the system.
+Click **Explain what went wrong** (or `curl -s localhost/explain`). The explainer still answers, with `"ai_available": false` and the facts and timeline worked out by code. The AI is an extra, so losing it breaks nothing – the same idea as the rest of the system.
 
-### 4.6 Scaling and load balancing
+![Ollama stopped: the explainer says AI not available (ConnectError) and still shows the facts worked out by code](docs/ui-ai-unavailable.png)
+
+What the screenshot shows:
+
+- **`AI not available (ConnectError)`:** the explainer could not reach Ollama and says why, instead of failing or waiting forever.
+- **The facts below still work:** they come from code, not from the model. Here they describe the demos run just before: the database stopped and recovered (4.4), then payment-service switched to flaky mode with random failures that were retried (4.3).
+
+```bash
+docker compose start ollama
+```
+
+The next explanation uses the model again (the first one can take a few seconds while the model loads).
+
+The same holds one level up – when the whole explainer is stopped:
+
+```bash
+docker compose stop ai-explainer
+```
+
+![ai-explainer stopped: the UI shows Explainer not available (404), while booking and the circuit breakers work as before](docs/ui-ai-explainer-unavailable.png)
+
+The UI shows `Explainer not available (404)`, and everything else keeps working. Why 404: Traefik sees the container stop and removes its `/explain` route at once. The request then matches the gateway's catch-all route `/`, and the gateway has no `/explain`, so it answers 404. Start it again with `docker compose start ai-explainer`, and Traefik adds the route back by itself.
+
+### 4.7 Scaling and load balancing
 
 The state is in Postgres, not in the processes, so seat-service can run as several replicas. booking-service and the gateway spread their calls over all replicas with gRPC's `round_robin`.
 
@@ -225,11 +402,25 @@ The state is in Postgres, not in the processes, so seat-service can run as sever
 docker compose up -d --scale seat-service=3
 ```
 
-(seat-service must not have published `ports:` for this, because replicas cannot share a host port.)
+```bash
+docker compose restart booking-service gateway
+```
+
+gRPC looks up the replicas in DNS when it starts (and again when a connection breaks), not all the time. The restart makes booking-service and the gateway see the new replicas. (seat-service must not have published `ports:` for this, because replicas cannot share a host port.)
 
 - In Grafana, the **Targets scraped by Prometheus** panel shows three seat-service boxes – Prometheus finds every replica through Docker's DNS.
 - Book a few seats, then look at `docker compose logs seat-service`: the `reserved seat` lines come from `seat-service-1`, `-2` and `-3` in turn. With gRPC's default (`pick_first`) they would all come from one replica.
 - Two replicas can never sell the same seat: the reservation is one atomic `UPDATE … WHERE booking_id IS NULL` in Postgres.
+
+![Prometheus finds all three seat-service replicas through Docker's DNS, each with its own IP](docs/grafana-scaling.png)
+
+What the screenshot shows: three **seat-service** boxes, each with its own container IP (`172.18.0.15`, `.17`, `.8`). Nobody configured them – Prometheus asks Docker's DNS for `seat-service` and scrapes every IP it gets back.
+
+![Five bookings in a row, spread over the three replicas in turn](docs/scaling-logs.png)
+
+What the screenshot shows: five bookings, A1 to A5. Sorted by time they went to replica **1 → 2 → 3 → 1 → 2** – that is `round_robin`. (`docker compose logs` groups the lines by container, so they are not printed in time order; the timestamps show the order.)
+
+Scale back with `docker compose up -d --scale seat-service=1`.
 
 ---
 
@@ -244,7 +435,7 @@ The test scripts are in [`tests/`](tests/). They call the services with [grpcurl
 | [`tests/test-booking-service.sh`](tests/test-booking-service.sh) | booking-service: the booking flow, seat taken, payment failures, circuit breaker open and recovery |
 | [`tests/test-gateway-service.sh`](tests/test-gateway-service.sh) | the REST API through Traefik: bookings, seats, HTTP status codes, demo controls |
 
-The gRPC tests need the service's gRPC port published (the `testing only` ports in `compose.yaml`).
+The gRPC tests need the service's gRPC port reachable from your machine. Publish it for the test (e.g. add `ports: ["50051:50051"]` to seat-service and run `docker compose up -d`), and remove it again afterwards: published ports break scaling (4.7).
 
 ---
 
@@ -271,7 +462,7 @@ The gRPC tests need the service's gRPC port published (the `testing only` ports 
 
 - **No TLS yet.** Traefik serves plain HTTP on port 80, and traffic inside the Docker network is not encrypted. Next steps would be HTTPS at Traefik and mTLS between the services.
 - **The circuit breaker lives in each booking-service replica.** Every replica decides on its own. That is normal, but two replicas can be in different states for a short time.
-- **Traefik and Alloy mount the Docker socket** (Traefik to find containers and their labels, Alloy to read the postgres logs). Even mounted read-only, that socket gives full control over Docker. A real setup would put a socket proxy (e.g. `tecnativa/docker-socket-proxy`) in between that only allows read requests like listing containers and streaming events.
+- **Traefik and Alloy mount the Docker socket** (Traefik to find containers and their labels, Alloy to read the postgres logs). Even mounted read-only, that socket gives full control over Docker. A real setup would put a socket proxy in between that only allows read requests like listing containers and streaming events.
 - **Demo passwords** are in `compose.yaml`. A real setup would use secrets and a read-only user for the exporter.
 - **One Postgres.** The services scale, the database does not. It is a single point of failure (demo 4.4 shows what happens).
 - **Traces are not stored.** Only their trace_id is used, in the logs. Exporting them to Jaeger or Tempo would add a waterfall view of each request.

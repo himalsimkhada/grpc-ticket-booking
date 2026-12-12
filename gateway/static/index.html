@@ -77,6 +77,7 @@
       <label for="customer">Your name</label>
       <input id="customer" value="himal" size="12">
     </div>
+    <p class="hint" id="seat-status" style="color:var(--bad);margin:12px 0 0"></p>
     <div class="seats" id="seats"></div>
     <div class="legend"><span class="l-free">free – click to book</span><span class="l-taken">taken</span></div>
   </section>
@@ -128,7 +129,13 @@ async function api(method, path, body) {
 async function loadSeats() {
   const r = await api("GET", `/events/${$("event").value}/seats`);
   const box = $("seats");
-  if (!r.ok) { box.innerHTML = `<p class="empty">Could not load seats (${r.status}).</p>`; return; }
+  if (!r.ok) {
+    // keep the last seat map, so you can still click a seat and see the error (e.g. database down)
+    if (box.querySelector(".seat")) $("seat-status").textContent = `Could not refresh the seats (${r.status}), showing the last known ones.`;
+    else box.innerHTML = `<p class="empty">Could not load seats (${r.status}).</p>`;
+    return;
+  }
+  $("seat-status").textContent = "";
   box.innerHTML = "";
   for (const s of r.data) {
     const b = document.createElement("button");
@@ -201,7 +208,8 @@ $("explain").onclick = async () => {
   const lines = document.createElement("div");
   lines.className = "lines";
   lines.textContent = `Facts (worked out by code, UTC):\n` + r.data.facts.join("\n") +
-    `\n\nTimeline, last ${r.data.minutes} minutes (UTC, oldest first):\n` + r.data.timeline.join("\n");
+    `\n\nTimeline, last ${r.data.minutes} minutes (UTC, oldest first):\n` + r.data.timeline.join("\n") +
+    (r.data.latest_failed_trace_id ? `\n\nLatest failed booking, trace_id (paste it in Grafana): ${r.data.latest_failed_trace_id}` : "");
   out.appendChild(lines);
 };
 

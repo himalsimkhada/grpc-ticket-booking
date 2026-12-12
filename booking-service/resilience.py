@@ -1,4 +1,4 @@
-"The three patterns at the core of this project: deadline, retry with backoff, circuit breaker."
+"""The three patterns at the core of this project: deadline, retry with backoff, circuit breaker."""
 
 import logging
 import random
@@ -138,3 +138,4 @@ def call(fn, request, *, breaker, context, label, deadline, max_attempts=3, base
             retries.add(1, {"target": breaker.target, "error": e.code().name})
             log.info("%s: retrying in %.2fs", label, sleep)
             time.sleep(sleep)
+            

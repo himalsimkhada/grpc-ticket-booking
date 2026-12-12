@@ -10,7 +10,7 @@ grpcurl -plaintext -proto proto/ticket.proto -d '{"booking_id":"b1","event_id":"
 # another booking for the same seat → AlreadyExists
 grpcurl -plaintext -proto proto/ticket.proto -d '{"booking_id":"b2","event_id":"concert","seat":"A1"}' localhost:50051 ticket.SeatService/ReserveSeat
 
-# unknown event → NotFound
+# unknown event → NotFound  
 grpcurl -plaintext -proto proto/ticket.proto -d '{"event_id":"opera"}' localhost:50051 ticket.SeatService/ListSeats
 
 # unknown seat → NotFound

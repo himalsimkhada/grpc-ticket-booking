@@ -193,7 +193,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (grpc_method, grpc_status) (rate(grpc_client_attempt_duration_seconds_count{job=\"booking-service\"}[1m]))",
+          "expr": "sum by (grpc_method, grpc_status) (rate(grpc_client_attempt_duration_seconds_count{job=\"booking-service\", grpc_method!~\"opentelemetry.*\"}[1m]))",
           "legendFormat": "{{grpc_method}} {{grpc_status}}",
           "datasource": {
             "type": "prometheus",
