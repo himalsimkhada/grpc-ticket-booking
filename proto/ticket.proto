@@ -38,3 +38,29 @@ message Seat {
 message ListSeatsReply {
   repeated Seat seats = 1;
 }
+
+// ---------- payment-service ----------
+service PaymentService {
+  rpc Charge (ChargeRequest) returns (ChargeReply);
+  // demo only: make payment-service slow or broken at runtime
+  rpc SetMode (SetModeRequest) returns (SetModeReply);
+}
+
+message ChargeRequest {
+  string booking_id = 1;  // used as idempotency key, so a retry never charges twice
+  int64 amount_cents = 2;
+}
+message ChargeReply {
+  string payment_id = 1;
+}
+
+message SetModeRequest {
+  string mode = 1;            // normal, slow, down, flaky
+  double delay_seconds = 2;   // for slow
+  double fail_rate = 3;       // for flaky, 0.0 - 1.0
+}
+message SetModeReply {
+  string mode = 1;
+  double delay_seconds = 2;
+  double fail_rate = 3;
+}

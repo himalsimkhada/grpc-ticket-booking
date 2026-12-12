@@ -7,6 +7,7 @@ services:
       POSTGRES_PASSWORD: ticket
     volumes:
       - db-data:/var/lib/postgresql
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "ticket", "-d", "seats"]
       interval: 2s
@@ -34,6 +35,41 @@ services:
       OTEL_TRACES_EXPORTER: "none"
       OTEL_LOGS_EXPORTER: "none"
       OTEL_PYTHON_GRPC_EXCLUDED_SERVICES: "grpc.health.v1.Health"
+    restart: on-failure
+    healthcheck:
+      test: ["CMD", "python", "healthcheck.py"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: payment-service/Dockerfile
+    image: payment-service
+    deploy:
+      replicas: 1
+    environment:
+      PORT: "50053"
+      DATABASE_URL: "postgresql://ticket:ticket@postgres:5432/payments"
+      # demo mode at first start: normal, slow, down, flaky – change at runtime with SetMode
+      MODE: "normal"
+      DELAY_SECONDS: "3"
+      FAIL_RATE: "0.5"
+      OTEL_SERVICE_NAME: "payment-service"
+      OTEL_METRICS_EXPORTER: "prometheus"
+      OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
+      OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
+      OTEL_TRACES_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "none"
+      OTEL_PYTHON_GRPC_EXCLUDED_SERVICES: "grpc.health.v1.Health"
+    ports:
+      - "50053:50053"
+      - "9465:9464"
     restart: on-failure
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
