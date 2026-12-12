@@ -4,6 +4,7 @@ The only service reachable from outside (later behind Traefik). All calls go to 
 spread over their replicas with round_robin.
 """
 import os
+import logging
 from contextlib import asynccontextmanager
 
 import grpc
@@ -24,6 +25,16 @@ DEADLINE = float(os.getenv("GATEWAY_DEADLINE_SECONDS", "8"))
 # gRPC's own OpenTelemetry plugin: client metrics per attempt. Must be registered before the channels are created.
 grpc_otel = grpc_observability.OpenTelemetryPlugin(meter_provider=metrics.get_meter_provider())
 grpc_otel.register_global()
+
+class SkipOKHealthChecks(logging.Filter):
+    """Docker and Traefik call /health every 5s each: hide the successful ones, still log any failure."""
+
+    def filter(self, record):
+        # uvicorn access record args: (client, method, path, http_version, status_code)
+        args = record.args if isinstance(record.args, tuple) else ()
+        return not (len(args) == 5 and args[2] == "/health" and args[4] == 200)
+
+logging.getLogger("uvicorn.access").addFilter(SkipOKHealthChecks())
 
 
 def channel(addr):

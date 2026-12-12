@@ -1,0 +1,48 @@
+# Prometheus pulls /metrics from every service.
+# dns_sd_configs: ask Docker's DNS for the service name and scrape EVERY IP it returns,
+# so each replica is scraped on its own (instance = its IP) and new replicas are found within 10s.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: seat-service
+    dns_sd_configs:
+      - names: [seat-service]
+        type: A
+        port: 9464
+        refresh_interval: 10s
+
+  - job_name: payment-service
+    dns_sd_configs:
+      - names: [payment-service]
+        type: A
+        port: 9464
+        refresh_interval: 10s
+
+  - job_name: booking-service
+    dns_sd_configs:
+      - names: [booking-service]
+        type: A
+        port: 9464
+        refresh_interval: 10s
+
+  - job_name: gateway
+    dns_sd_configs:
+      - names: [gateway]
+        type: A
+        port: 9464
+        refresh_interval: 10s
+
+  # Traefik: requests and status codes at the edge (metrics entrypoint, not public)
+  - job_name: traefik
+    static_configs:
+      - targets: ["traefik:8082"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]

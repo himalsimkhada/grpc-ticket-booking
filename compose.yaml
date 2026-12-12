@@ -13,6 +13,16 @@ services:
       interval: 2s
       retries: 20
 
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.19.1
+    environment:
+      DATA_SOURCE_URI: "postgres:5432/seats?sslmode=disable"
+      DATA_SOURCE_USER: "ticket"
+      DATA_SOURCE_PASS: "ticket"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   seat-service:
     build:
       context: .
@@ -20,9 +30,6 @@ services:
     image: seat-service
     deploy:
       replicas: 1
-    ports:
-      - "50051:50051"
-      - "9464:9464"
     environment:
       PORT: "50051"
       DATABASE_URL: "postgresql://ticket:ticket@postgres:5432/seats"
@@ -67,9 +74,6 @@ services:
       OTEL_TRACES_EXPORTER: "none"
       OTEL_LOGS_EXPORTER: "none"
       OTEL_PYTHON_GRPC_EXCLUDED_SERVICES: "grpc.health.v1.Health"
-    ports:
-      - "50053:50053"
-      - "9465:9464"
     restart: on-failure
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
@@ -106,9 +110,6 @@ services:
       OTEL_TRACES_EXPORTER: "none"
       OTEL_LOGS_EXPORTER: "none"
       OTEL_PYTHON_GRPC_EXCLUDED_SERVICES: "grpc.health.v1.Health"
-    ports:
-      - "50052:50052"
-      - "9466:9464"
     restart: on-failure
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
@@ -141,8 +142,6 @@ services:
       OTEL_SEMCONV_STABILITY_OPT_IN: "http"
       OTEL_TRACES_EXPORTER: "none"
       OTEL_LOGS_EXPORTER: "none"
-    ports:
-      - "9467:9464"
     labels:
       - traefik.enable=true
       - traefik.http.routers.gateway.rule=PathPrefix(`/`)
@@ -185,7 +184,6 @@ services:
       - --ping=true
     ports:
       - "80:80"
-      - "8081:8080"     # dashboard, testing only, remove later
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     healthcheck:
@@ -196,6 +194,37 @@ services:
     depends_on:
       gateway:
         condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      - traefik
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      # local demo only: no login
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      # served by Traefik under http://localhost/grafana
+      GF_SERVER_ROOT_URL: "http://localhost/grafana/"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      # open the ticket-booking dashboard as home page
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/ticket-booking.json
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    labels:
+      - traefik.enable=true
+      # longer rule than the gateway's PathPrefix(`/`), so Traefik matches it first
+      - traefik.http.routers.grafana.rule=PathPrefix(`/grafana`)
+      - traefik.http.routers.grafana.entrypoints=web
+      - traefik.http.services.grafana.loadbalancer.server.port=3000
+    depends_on:
+      - prometheus
 
 volumes:
   db-data:
