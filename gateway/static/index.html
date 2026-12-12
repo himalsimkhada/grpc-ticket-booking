@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ticket booking – resilience demo</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #6b7385; --line: #e3e6ec;
+    --free: #e7f5ec; --free-line: #3c9a5f; --taken: #eceef2; --taken-text: #9aa1b0;
+    --ok: #2f8f55; --warn: #c98a12; --bad: #c8423b; --accent: #2f5bd3;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 18px 28px; background: var(--card); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  header h1 { font-size: 19px; margin: 0; }
+  header nav { margin-left: auto; display: flex; gap: 16px; }
+  header a { color: var(--accent); text-decoration: none; font-size: 14px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 22px 28px; display: grid; grid-template-columns: 1.35fr 1fr; gap: 20px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
+  .card h2 { font-size: 15px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  .hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  label { font-size: 13px; color: var(--muted); }
+  input, select { font: inherit; padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+  button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.active { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 600; }
+  button:disabled { opacity: .5; cursor: wait; }
+
+  .seats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin: 14px 0 6px; }
+  .seat { height: 56px; border-radius: 8px; border: 1.5px solid var(--free-line); background: var(--free); font-weight: 600; }
+  .seat.taken { border-color: var(--line); background: var(--taken); color: var(--taken-text); cursor: not-allowed; }
+  .seat.busy { opacity: .55; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: var(--muted); }
+  .legend span::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .legend .l-free::before { background: var(--free); border: 1.5px solid var(--free-line); }
+  .legend .l-taken::before { background: var(--taken); border: 1.5px solid var(--line); }
+
+  .breakers { display: grid; gap: 8px; }
+  .breaker { display: flex; justify-content: space-between; align-items: center; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  .badge { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; color: #fff; letter-spacing: .02em; }
+  .CLOSED { background: var(--ok); } .HALF_OPEN { background: var(--warn); } .OPEN { background: var(--bad); } .UNKNOWN { background: var(--muted); }
+  .fails { color: var(--muted); font-size: 12px; margin-left: 8px; }
+
+  .activity { list-style: none; margin: 0; padding: 0; max-height: 310px; overflow: auto; }
+  .activity li { display: grid; grid-template-columns: 52px 1fr auto; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+  .code { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .c2 { color: var(--ok); } .c4 { color: var(--warn); } .c5 { color: var(--bad); }
+  .took { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .empty { color: var(--muted); font-size: 13px; }
+
+  .explain-out { white-space: pre-wrap; font-size: 14px; background: var(--bg); border-radius: 8px; padding: 12px 14px; margin-top: 12px; display: none; }
+  .explain-out .lines { font: 12px/1.5 ui-monospace, Menlo, monospace; color: var(--muted); margin-top: 10px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.live { background: var(--ok); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ticket booking</h1>
+  <span class="hint" style="margin:0">gateway → booking → seat + payment (gRPC), with deadlines, retries and circuit breakers</span>
+  <nav>
+    <a href="/grafana/" target="_blank">Grafana dashboard</a>
+    <a href="/docs" target="_blank">API docs</a>
+  </nav>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Seats</h2>
+    <div class="row">
+      <label for="event">Event</label>
+      <select id="event"><option>concert</option><option>football</option></select>
+      <label for="customer">Your name</label>
+      <input id="customer" value="himal" size="12">
+    </div>
+    <div class="seats" id="seats"></div>
+    <div class="legend"><span class="l-free">free – click to book</span><span class="l-taken">taken</span></div>
+  </section>
+
+  <section class="card">
+    <h2><span class="dot" id="live"></span> Circuit breakers <span class="hint" style="margin:0;font-weight:400">(in booking-service)</span></h2>
+    <div class="breakers" id="breakers"></div>
+
+    <h2 style="margin-top:20px">Payment demo mode</h2>
+    <p class="hint">Make payment-service slow or broken, then book a seat and watch the breaker.</p>
+    <div class="row" id="modes">
+      <button data-mode="normal">normal</button>
+      <button data-mode="slow">slow (3s)</button>
+      <button data-mode="down">down</button>
+      <button data-mode="flaky">flaky (30%)</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Activity</h2>
+    <ul class="activity" id="activity"><li class="empty">No bookings yet.</li></ul>
+  </section>
+
+  <section class="card">
+    <h2>What went wrong?</h2>
+    <p class="hint">Asks the AI explainer (Ollama) what went wrong in the last 10 minutes, using the errors and warnings from all services.</p>
+    <button class="primary" id="explain">Explain what went wrong</button>
+    <div class="explain-out" id="explain-out"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const MODES = { normal: {}, slow: { delay_seconds: 3 }, down: {}, flaky: { fail_rate: 0.3 } };
+
+async function api(method, path, body) {
+  const start = performance.now();
+  const res = await fetch(path, {
+    method, headers: body ? { "content-type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const ms = Math.round(performance.now() - start);
+  let data = null;
+  try { data = await res.json(); } catch (_) { /* empty body */ }
+  return { status: res.status, ok: res.ok, data, ms };
+}
+
+// ---- seats
+async function loadSeats() {
+  const r = await api("GET", `/events/${$("event").value}/seats`);
+  const box = $("seats");
+  if (!r.ok) { box.innerHTML = `<p class="empty">Could not load seats (${r.status}).</p>`; return; }
+  box.innerHTML = "";
+  for (const s of r.data) {
+    const b = document.createElement("button");
+    b.className = "seat" + (s.free ? "" : " taken");
+    b.textContent = s.seat;
+    b.disabled = !s.free;
+    b.title = s.free ? `Book ${s.seat}` : `${s.seat} is taken`;
+    b.onclick = () => book(s.seat, b);
+    box.appendChild(b);
+  }
+}
+
+async function book(seat, btn) {
+  btn.classList.add("busy"); btn.disabled = true;
+  const event = $("event").value;
+  const r = await api("POST", "/bookings", { event_id: event, seat, customer: $("customer").value || "guest" });
+  const msg = r.ok ? `${event}/${seat} confirmed` : `${event}/${seat}: ${r.data?.detail?.message ?? r.data?.detail ?? "error"}`;
+  addActivity(r.status, msg, r.ms);
+  await Promise.all([loadSeats(), loadBreakers()]);
+}
+
+// ---- activity list
+function addActivity(status, text, ms) {
+  const list = $("activity");
+  if (list.querySelector(".empty")) list.innerHTML = "";
+  const li = document.createElement("li");
+  li.innerHTML = `<span class="code c${String(status)[0]}">${status}</span><span></span><span class="took">${(ms / 1000).toFixed(2)}s</span>`;
+  li.children[1].textContent = text;
+  list.prepend(li);
+}
+
+// ---- circuit breakers
+async function loadBreakers() {
+  try {
+    const r = await api("GET", "/admin/circuits");
+    $("live").classList.toggle("live", r.ok);
+    if (!r.ok) throw new Error(r.status);
+    $("breakers").innerHTML = r.data.map((b) =>
+      `<div class="breaker"><span>${b.target}<span class="fails">${b.consecutive_failures} failures in a row</span></span>` +
+      `<span class="badge ${b.state}">${b.state}</span></div>`).join("");
+  } catch (_) {
+    $("live").classList.remove("live");
+    $("breakers").innerHTML = `<div class="breaker"><span>booking-service not reachable</span><span class="badge UNKNOWN">?</span></div>`;
+  }
+}
+
+// ---- payment mode
+function showMode(mode) {
+  document.querySelectorAll("#modes button").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+}
+document.querySelectorAll("#modes button").forEach((b) => {
+  b.onclick = async () => {
+    const mode = b.dataset.mode;
+    const r = await api("POST", "/admin/payment-mode", { mode, ...MODES[mode] });
+    if (r.ok) { showMode(r.data.mode); addActivity(r.status, `payment mode set to ${r.data.mode}`, r.ms); }
+    else addActivity(r.status, `could not set payment mode`, r.ms);
+  };
+});
+
+// ---- AI explainer
+$("explain").onclick = async () => {
+  const btn = $("explain"), out = $("explain-out");
+  btn.disabled = true; btn.textContent = "Asking the AI… (first time can take ~30s)";
+  out.style.display = "block"; out.textContent = "";
+  const r = await api("GET", "/explain?minutes=10");
+  btn.disabled = false; btn.textContent = "Explain what went wrong";
+  if (!r.ok) { out.textContent = `Explainer not available (${r.status}).`; return; }
+  if (r.data.message) { out.textContent = r.data.message; return; }
+  out.textContent = (r.data.ai_available ? "" : "⚠ ") + r.data.explanation;
+  const lines = document.createElement("div");
+  lines.className = "lines";
+  lines.textContent = `Facts (worked out by code, UTC):\n` + r.data.facts.join("\n") +
+    `\n\nTimeline, last ${r.data.minutes} minutes (UTC, oldest first):\n` + r.data.timeline.join("\n");
+  out.appendChild(lines);
+};
+
+$("event").onchange = loadSeats;
+loadSeats();
+loadBreakers();
+setInterval(loadBreakers, 2000);  // the breaker can change on its own (OPEN -> HALF_OPEN after 10s)
+</script>
+</body>
+</html>

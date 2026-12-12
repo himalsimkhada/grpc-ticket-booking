@@ -1,7 +1,5 @@
-"""The three patterns at the core of this project: deadline, retry with backoff, circuit breaker.
+"The three patterns at the core of this project: deadline, retry with backoff, circuit breaker."
 
-Written by hand (no library) so every line can be explained.
-"""
 import logging
 import random
 import threading

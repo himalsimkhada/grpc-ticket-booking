@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager
 import grpc
 import grpc_observability
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from opentelemetry import metrics
 from pydantic import BaseModel
 
@@ -97,6 +98,12 @@ def call(fn, request, name):
 def booking_json(b):
     return {"booking_id": b.booking_id, "event_id": b.event_id, "seat": b.seat,
             "customer": b.customer, "status": b.status, "payment_id": b.payment_id}
+
+
+@app.get("/", include_in_schema=False)
+def ui():
+    """The small web UI: seat map, circuit breakers, payment demo mode, AI explainer button."""
+    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
 
 
 @app.get("/health")
