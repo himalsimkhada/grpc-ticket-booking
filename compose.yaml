@@ -59,7 +59,7 @@ services:
     build:
       context: .
       dockerfile: payment-service/Dockerfile
-    image: payment-service
+    image: ghcr.io/himalsimkhada/mds/payment-service:1.0.0
     deploy:
       replicas: 1
     environment:
@@ -92,7 +92,7 @@ services:
     build:
       context: .
       dockerfile: booking-service/Dockerfile
-    image: booking-service
+    image: ghcr.io/himalsimkhada/mds/booking-service:1.0.0
     deploy:
       replicas: 1
     environment:
@@ -133,7 +133,7 @@ services:
     build:
       context: .
       dockerfile: gateway/Dockerfile
-    image: gateway
+    image: ghcr.io/himalsimkhada/mds/gateway:1.0.0
     environment:
       BOOKING_ADDR: "booking-service:50052"
       SEAT_ADDR: "seat-service:50051"
@@ -275,7 +275,7 @@ services:
     build:
       context: .
       dockerfile: ai-explainer/Dockerfile
-    image: ticket-ai-explainer:0.3.0
+    image: ghcr.io/himalsimkhada/mds/ai-explainer:1.0.0
     environment:
       LOKI_URL: "http://loki:3100"
       # Ollama in its container; on a Mac with Ollama installed natively: http://host.docker.internal:11434
