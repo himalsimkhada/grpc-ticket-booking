@@ -4,7 +4,7 @@ PVL for **Modern Distributed Systems**, HFT Stuttgart, winter semester 2026/27 â
 
 A small ticket booking system with three gRPC services behind a REST gateway. One service can be made slow or broken on purpose. The system shows how that failure spreads to the other services, and how **deadlines, retry with backoff and a circuit breaker** stop it. Everything is visible in Grafana (metrics and logs), and a local AI model explains what went wrong.
 
-**Topic in the spreadsheet:** #10 Service retries & circuit breakers.
+**Topic in the spreadsheet:** #10 Service retries & circuit breakers, extended with observability (Prometheus, Loki, Grafana) and an AI explainer for failures.
 
 ---
 
