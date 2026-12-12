@@ -1,0 +1,33 @@
+// Grafana Alloy: receives logs from the services over OTLP and sends them to Loki.
+//
+//   services --OTLP (gRPC 4317)--> receiver --> batch --> Loki's own OTLP endpoint
+//
+// Each log line arrives with service.name, its level and the trace_id, so one booking
+// can be followed through gateway, booking, seat and payment.
+
+otelcol.receiver.otlp "default" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    logs = [otelcol.processor.batch.default.input]
+    // traces and metrics are not sent here (yet): traces stay off, metrics are scraped by Prometheus
+  }
+}
+
+// send in batches instead of one request per log line
+otelcol.processor.batch "default" {
+  output {
+    logs = [otelcol.exporter.otlphttp.loki.input]
+  }
+}
+
+otelcol.exporter.otlphttp "loki" {
+  client {
+    endpoint = "http://loki:3100/otlp"
+  }
+}

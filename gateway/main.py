@@ -3,8 +3,8 @@
 The only service reachable from outside (later behind Traefik). All calls go to the other services over gRPC,
 spread over their replicas with round_robin.
 """
-import os
 import logging
+import os
 from contextlib import asynccontextmanager
 
 import grpc
@@ -22,11 +22,11 @@ PAYMENT_ADDR = os.getenv("PAYMENT_ADDR", "localhost:50053")
 # the overall time budget of one request; booking-service's retries must fit into it
 DEADLINE = float(os.getenv("GATEWAY_DEADLINE_SECONDS", "8"))
 
-# gRPC's own OpenTelemetry plugin: client metrics per attempt. Must be registered before the channels are created.
-grpc_otel = grpc_observability.OpenTelemetryPlugin(meter_provider=metrics.get_meter_provider())
-grpc_otel.register_global()
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s gateway %(message)s")
+log = logging.getLogger(__name__)
 
-class SkipOKHealthChecks(logging.Filter):
+
+class SkipHealthChecks(logging.Filter):
     """Docker and Traefik call /health every 5s each: hide the successful ones, still log any failure."""
 
     def filter(self, record):
@@ -34,7 +34,12 @@ class SkipOKHealthChecks(logging.Filter):
         args = record.args if isinstance(record.args, tuple) else ()
         return not (len(args) == 5 and args[2] == "/health" and args[4] == 200)
 
-logging.getLogger("uvicorn.access").addFilter(SkipOKHealthChecks())
+
+logging.getLogger("uvicorn.access").addFilter(SkipHealthChecks())
+
+# gRPC's own OpenTelemetry plugin: client metrics per attempt. Must be registered before the channels are created.
+grpc_otel = grpc_observability.OpenTelemetryPlugin(meter_provider=metrics.get_meter_provider())
+grpc_otel.register_global()
 
 
 def channel(addr):
@@ -79,10 +84,12 @@ class PaymentModeIn(BaseModel):
     fail_rate: float = 0       # for flaky (0 = keep current)
 
 
-def call(fn, request):
+def call(fn, request, name):
+    """One gRPC call with the gateway's deadline; a gRPC error becomes an HTTP error (and a log line)."""
     try:
         return fn(request, timeout=DEADLINE)
     except grpc.RpcError as e:
+        log.warning("%s failed: %s %s", name, e.code().name, e.details())
         raise HTTPException(status_code=HTTP_STATUS.get(e.code(), 500),
                             detail={"grpc_code": e.code().name, "message": e.details()})
 
@@ -99,27 +106,28 @@ def health():
 
 @app.get("/events/{event_id}/seats")
 def list_seats(event_id: str):
-    reply = call(seat.ListSeats, ticket_pb2.ListSeatsRequest(event_id=event_id))
+    reply = call(seat.ListSeats, ticket_pb2.ListSeatsRequest(event_id=event_id), "ListSeats")
     return [{"seat": s.seat, "free": s.free} for s in reply.seats]
 
 
 @app.post("/bookings", status_code=201)
 def create_booking(body: BookingIn):
     b = call(booking.CreateBooking,
-             ticket_pb2.CreateBookingRequest(event_id=body.event_id, seat=body.seat, customer=body.customer))
+             ticket_pb2.CreateBookingRequest(event_id=body.event_id, seat=body.seat, customer=body.customer),
+             "CreateBooking")
     return booking_json(b)
 
 
 @app.get("/bookings/{booking_id}")
 def get_booking(booking_id: str):
-    return booking_json(call(booking.GetBooking, ticket_pb2.GetBookingRequest(booking_id=booking_id)))
+    return booking_json(call(booking.GetBooking, ticket_pb2.GetBookingRequest(booking_id=booking_id), "GetBooking"))
 
 
 # ---------- demo controls ----------
 
 @app.get("/admin/circuits")
 def circuits():
-    reply = call(booking.GetResilienceStatus, ticket_pb2.ResilienceStatusRequest())
+    reply = call(booking.GetResilienceStatus, ticket_pb2.ResilienceStatusRequest(), "GetResilienceStatus")
     return [{"target": b.target, "state": b.state, "consecutive_failures": b.consecutive_failures}
             for b in reply.breakers]
 
@@ -127,5 +135,5 @@ def circuits():
 @app.post("/admin/payment-mode")
 def set_payment_mode(body: PaymentModeIn):
     r = call(payment.SetMode, ticket_pb2.SetModeRequest(mode=body.mode, delay_seconds=body.delay_seconds,
-                                                        fail_rate=body.fail_rate))
+                                                        fail_rate=body.fail_rate), "SetMode")
     return {"mode": r.mode, "delay_seconds": r.delay_seconds, "fail_rate": r.fail_rate}

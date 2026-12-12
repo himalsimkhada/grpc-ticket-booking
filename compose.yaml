@@ -40,7 +40,8 @@ services:
       OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
       OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
       OTEL_TRACES_EXPORTER: "none"
-      OTEL_LOGS_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "otlp"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://alloy:4317"
       OTEL_PYTHON_GRPC_EXCLUDED_SERVICES: "grpc.health.v1.Health"
     restart: on-failure
     healthcheck:
@@ -72,7 +73,8 @@ services:
       OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
       OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
       OTEL_TRACES_EXPORTER: "none"
-      OTEL_LOGS_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "otlp"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://alloy:4317"
       OTEL_PYTHON_GRPC_EXCLUDED_SERVICES: "grpc.health.v1.Health"
     restart: on-failure
     healthcheck:
@@ -108,7 +110,8 @@ services:
       OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
       OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
       OTEL_TRACES_EXPORTER: "none"
-      OTEL_LOGS_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "otlp"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://alloy:4317"
       OTEL_PYTHON_GRPC_EXCLUDED_SERVICES: "grpc.health.v1.Health"
     restart: on-failure
     healthcheck:
@@ -141,7 +144,8 @@ services:
       OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
       OTEL_SEMCONV_STABILITY_OPT_IN: "http"
       OTEL_TRACES_EXPORTER: "none"
-      OTEL_LOGS_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "otlp"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://alloy:4317"
     labels:
       - traefik.enable=true
       - traefik.http.routers.gateway.rule=PathPrefix(`/`)
@@ -225,6 +229,26 @@ services:
       - traefik.http.services.grafana.loadbalancer.server.port=3000
     depends_on:
       - prometheus
+      - loki
+
+  loki:
+    image: grafana/loki:3.7.11
+    # default config of the image: single process, local storage, OTLP endpoint on /otlp
+    command: ["-config.file=/etc/loki/local-config.yaml"]
+
+  alloy:
+    image: grafana/alloy:v1.22.0
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./observability/alloy/config.alloy:/etc/alloy/config.alloy:ro
+    ports:
+      - "12345:12345"   # Alloy UI (pipeline graph), testing only, remove later
+    depends_on:
+      - loki
 
 volumes:
   db-data:
