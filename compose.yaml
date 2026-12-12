@@ -1,18 +1,49 @@
 services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_DB: seats
+      POSTGRES_USER: ticket
+      POSTGRES_PASSWORD: ticket
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "ticket", "-d", "seats"]
+      interval: 2s
+      retries: 20
+
   seat-service:
     build:
       context: .
       dockerfile: seat-service/Dockerfile
     image: seat-service
+    deploy:
+      replicas: 1
     ports:
       - "50051:50051"
+      - "9464:9464"
     environment:
       PORT: "50051"
+      DATABASE_URL: "postgresql://ticket:ticket@postgres:5432/seats"
       EVENTS: "concert,football"
       SEATS_PER_EVENT: "10"
+      OTEL_SERVICE_NAME: "seat-service"
+      OTEL_METRICS_EXPORTER: "prometheus"
+      OTEL_EXPORTER_PROMETHEUS_HOST: "0.0.0.0"
+      OTEL_EXPORTER_PROMETHEUS_PORT: "9464"
+      OTEL_TRACES_EXPORTER: "none"
+      OTEL_LOGS_EXPORTER: "none"
+      OTEL_PYTHON_GRPC_EXCLUDED_SERVICES: "grpc.health.v1.Health"
+    restart: on-failure
     healthcheck:
       test: ["CMD", "python", "healthcheck.py"]
       interval: 5s
       timeout: 2s
       retries: 3
       start_period: 5s
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  db-data:
