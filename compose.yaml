@@ -28,7 +28,7 @@ services:
     build:
       context: .
       dockerfile: seat-service/Dockerfile
-    image: seat-service
+    image: ghcr.io/himalsimkhada/mds/seat-service:1.0.0
     deploy:
       replicas: 1
     environment:
